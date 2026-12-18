@@ -123,7 +123,8 @@ También puedes abrir la carpeta con **Android Studio** y pulsar ▶ con el tel�
 (con la depuración USB activada).
 
 Cada vez que se sube un cambio a GitHub, el workflow `.github/workflows/build.yml` ejecuta las pruebas,
-compila el APK y lo deja en **Actions → Artifacts**.
+compila el APK y lo deja en **Actions → Artifacts**. Al subir un tag `vX.Y`
+(`git tag v1.2 && git push origin v1.2`), además publica `OrientadorSolar.apk` en el release de ese tag.
 
 Versiones: Android Gradle Plugin 8.7.3 · Kotlin 2.0.21 · Gradle 8.11.1 · Compose BOM 2024.12.01 · Room 2.6.1.
 
