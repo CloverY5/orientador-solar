@@ -45,6 +45,7 @@ import com.solar.orientador.sensors.LocationTracker
 import com.solar.orientador.solar.SolarCalc
 import com.solar.orientador.ui.Dato
 import com.solar.orientador.ui.Seccion
+import com.solar.orientador.ui.SelectorDireccion
 import com.solar.orientador.ui.f
 import com.solar.orientador.ui.rememberPermisoUbicacion
 import com.solar.orientador.ui.theme.Alerta
@@ -72,6 +73,7 @@ fun MedirScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val ubic by vm.ubicacion.collectAsState()
     val resultado by vm.resultado.collectAsState()
     val objetivo by vm.objetivo.collectAsState()
+    val direccion by vm.direccion.collectAsState()
     var congelada by remember { mutableStateOf<LecturaOrientacion?>(null) }
     val lec = congelada ?: vivo
 
@@ -145,17 +147,22 @@ fun MedirScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     label = { Text("Óptimo anual") }
                 )
             }
+            SelectorDireccion(direccion) { vm.elegirDireccion(it) }
             if (meta == null) {
                 Text("Esperando la ubicación (GPS o coordenadas en «Recomendado»)…")
             } else {
                 Dato("Inclinación objetivo", "${meta.inclinacion.f(0)}°")
-                Dato("Orientación objetivo", "${meta.azimut.f(0)}° ${SolarCalc.cardinal(meta.azimut)}")
+                Dato(
+                    "Orientación objetivo",
+                    if (meta.inclinacion < 0.5) "cualquiera (panel horizontal)"
+                    else "${meta.azimut.f(0)}° ${SolarCalc.cardinal(meta.azimut)}"
+                )
                 Guia(lec.inclinacion, azVerdadero, meta)
             }
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Brujula(azVerdadero, meta?.azimut, Modifier.weight(1f).aspectRatio(1f))
+            Brujula(azVerdadero, meta?.takeIf { it.inclinacion >= 0.5 }?.azimut, Modifier.weight(1f).aspectRatio(1f))
             Nivel(lec.inclinacion, meta?.inclinacion, Modifier.weight(1f).aspectRatio(1f))
         }
 

@@ -36,7 +36,8 @@ Apoya el teléfono **sobre la superficie del panel, con la pantalla hacia arriba
 | **Precisión de la brújula** | Estado de calibración del magnetómetro, con aviso para calibrar (movimiento en «8») |
 
 Además:
-- Compara con el **óptimo del mes actual** o el **óptimo anual** y te dice cuántos grados
+- Compara con el **óptimo del mes actual** o el **óptimo anual** (en la dirección elegida: óptima,
+  al Sur o al Norte) y te dice cuántos grados
   **subir/bajar** el panel y cuántos **girarlo** (sentido horario/antihorario visto desde arriba).
   Se considera correcto con ±2° de inclinación y ±3° de orientación.
 - Brújula gráfica (aguja = orientación actual, línea verde discontinua = objetivo) y nivel gráfico de la inclinación.
@@ -58,8 +59,14 @@ Elige **GPS del teléfono** o escribe **coordenadas** en grados decimales
   con la energía estimada (kWh/m²·año) y la ganancia si ajustaras el panel cada mes.
 - **Tabla mensual**: inclinación y orientación óptimas, altura del sol al mediodía y energía diaria estimada.
 - **Ajuste 2 veces al año** (abr-sep / oct-mar) y **4 veces al año** (trimestres).
-- Detecta el hemisferio: en el norte el panel mira al **Sur**, en el sur mira al **Norte**. Cerca del
-  ecuador puede recomendar mirar al polo en algunos meses.
+- **Dirección del panel**: elige **Óptima**, **Al Sur** o **Al Norte**.
+  - *Óptima*: detecta el hemisferio (en el norte el panel mira al **Sur**, en el sur mira al **Norte**);
+    cerca del ecuador o entre los trópicos puede recomendar mirar al polo en algunos meses.
+  - *Al Sur* / *Al Norte*: la orientación queda fija (180° / 0°) y solo se calcula la inclinación, para
+    techos o estructuras que ya caen hacia un lado. Si ese mes el sol pasa del otro lado, la tabla
+    indica **«Plano»** (0°) y la columna **% ópt.** muestra cuánto se pierde frente a la mejor orientación.
+  - **Comparación Sur vs Norte**: inclinación fija anual, la del mes actual y la energía anual de cada dirección.
+  - La dirección elegida se recuerda y también la usa la pantalla **Orientar** como objetivo.
 - Aviso de inclinación mínima de 10° para que la lluvia ayude a limpiar el panel.
 
 **Método de cálculo**: posición solar para el día representativo de cada mes (Klein), integrada en

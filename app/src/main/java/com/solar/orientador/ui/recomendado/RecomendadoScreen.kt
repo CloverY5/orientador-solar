@@ -35,13 +35,14 @@ import com.solar.orientador.MainViewModel
 import com.solar.orientador.solar.SolarCalc
 import com.solar.orientador.ui.Dato
 import com.solar.orientador.ui.Seccion
+import com.solar.orientador.ui.SelectorDireccion
 import com.solar.orientador.ui.f
 import com.solar.orientador.ui.rememberPermisoUbicacion
+import com.solar.orientador.ui.textoOrientacion
 import com.solar.orientador.ui.theme.Alerta
 import java.time.LocalDate
 
-private fun orient(o: SolarCalc.Orientacion) =
-    "${o.inclinacion.f(0)}° hacia ${SolarCalc.cardinal(o.azimut)} (${o.azimut.f(0)}°)"
+private fun orient(o: SolarCalc.Orientacion) = textoOrientacion(o)
 
 @Composable
 fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
@@ -51,6 +52,8 @@ fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val gpsUbic by vm.gps.ubicacion.collectAsState()
     val manual by vm.ubicacionManual.collectAsState()
     val r by vm.resultado.collectAsState()
+    val todas by vm.resultados.collectAsState()
+    val direccion by vm.direccion.collectAsState()
 
     var latTxt by rememberSaveable { mutableStateOf(manual?.latitud?.toString() ?: "") }
     var lonTxt by rememberSaveable { mutableStateOf(manual?.longitud?.toString() ?: "") }
@@ -111,6 +114,22 @@ fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
+        Seccion("Hacia dónde mira el panel") {
+            SelectorDireccion(direccion) { vm.elegirDireccion(it) }
+            Text(
+                when (direccion) {
+                    SolarCalc.Direccion.OPTIMA ->
+                        "Se elige el lado que da más energía en cada caso (puede cambiar de Sur a Norte según el mes)."
+                    SolarCalc.Direccion.SUR ->
+                        "Orientación fija al Sur (180°); solo se calcula la inclinación. Útil si el techo o la estructura caen hacia el Sur."
+                    SolarCalc.Direccion.NORTE ->
+                        "Orientación fija al Norte (0°); solo se calcula la inclinación. Útil si el techo o la estructura caen hacia el Norte."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         val res = r
         if (ubic == null) {
             Text("Indica una ubicación para ver las recomendaciones.")
@@ -122,7 +141,12 @@ fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         val mesActual = LocalDate.now().monthValue - 1
-        Seccion("Instalación fija (todo el año)") {
+        val sufijo = when (direccion) {
+            SolarCalc.Direccion.OPTIMA -> ""
+            SolarCalc.Direccion.SUR -> " · al Sur"
+            SolarCalc.Direccion.NORTE -> " · al Norte"
+        }
+        Seccion("Instalación fija (todo el año)$sufijo") {
             Text(orient(res.anual), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Dato("Energía estimada (cielo despejado)", "${res.kwhAnualFijo.f(0)} kWh/m²·año")
             val ganancia = (res.kwhAnualMensual / res.kwhAnualFijo - 1) * 100
@@ -135,30 +159,74 @@ fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        Seccion("Este mes (${SolarCalc.MESES[mesActual]})") {
+        Seccion("Este mes (${SolarCalc.MESES[mesActual]})$sufijo") {
             Text(orient(res.meses[mesActual].orientacion), style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold)
         }
 
+        todas?.let { mapa ->
+            val ref = mapa.getValue(SolarCalc.Direccion.OPTIMA)
+            Seccion("Comparación: Sur vs Norte") {
+                Fila("", "Fijo anual", "Este mes", "kWh/m²·año", encabezado = true,
+                    pesos = listOf(0.8f, 1.2f, 1f, 1.1f))
+                HorizontalDivider()
+                listOf(SolarCalc.Direccion.SUR, SolarCalc.Direccion.NORTE).forEach { d ->
+                    val x = mapa.getValue(d)
+                    val pct = x.kwhAnualFijo / ref.kwhAnualFijo * 100
+                    Fila(
+                        if (d == SolarCalc.Direccion.SUR) "Sur" else "Norte",
+                        corto(x.anual),
+                        corto(x.meses[mesActual].orientacion),
+                        "${x.kwhAnualFijo.f(0)} (${pct.f(0)} %)",
+                        resaltar = d == direccion,
+                        pesos = listOf(0.8f, 1.2f, 1f, 1.1f)
+                    )
+                }
+                Text(
+                    "kWh/m²·año con la inclinación fija anual de cada dirección; el porcentaje es respecto " +
+                        "a la instalación fija óptima (${ref.kwhAnualFijo.f(0)} kWh/m²·año).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        val restringida = direccion != SolarCalc.Direccion.OPTIMA
         Seccion("Por mes") {
-            Fila("Mes", "Incl.", "Orient.", "Sol 12h", "kWh/m²·d", encabezado = true)
+            val pesos = if (restringida) listOf(1f, 0.8f, 0.9f, 0.9f, 1.1f, 0.9f)
+            else listOf(1.1f, 0.9f, 1f, 1f, 1.2f)
+            Fila(
+                "Mes", "Incl.", "Orient.", "Sol 12h", "kWh/m²·d",
+                *(if (restringida) arrayOf("% ópt.") else emptyArray()),
+                encabezado = true, pesos = pesos
+            )
             HorizontalDivider()
             res.meses.forEach { m ->
+                val plano = m.orientacion.inclinacion < 0.5
                 Fila(
                     SolarCalc.MESES[m.mes].take(3),
                     "${m.orientacion.inclinacion.f(0)}°",
-                    SolarCalc.cardinal(m.orientacion.azimut),
+                    if (plano) "Plano" else SolarCalc.cardinal(m.orientacion.azimut),
                     "${m.alturaMediodia.f(0)}°",
                     m.kwhDiaOptimo.f(2),
-                    resaltar = m.mes == mesActual
+                    *(if (restringida) arrayOf((m.kwhDiaOptimo / m.kwhDiaLibre * 100).f(0)) else emptyArray()),
+                    resaltar = m.mes == mesActual, pesos = pesos
                 )
             }
             Text(
                 "Sol 12h: altura del sol al mediodía solar. kWh/m²·d: energía diaria estimada con cielo " +
-                    "despejado usando la inclinación del mes.",
+                    "despejado usando la inclinación del mes." +
+                    (if (restringida) " % ópt.: energía respecto a la mejor orientación posible de ese mes." else ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (restringida && res.meses.any { it.orientacion.inclinacion < 0.5 }) {
+                Text(
+                    "«Plano» (0°): ese mes el sol pasa del otro lado; con esta orientación lo mejor es " +
+                        "dejar el panel lo más horizontal posible.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
 
         Seccion("Si ajustas 2 veces al año") {
@@ -177,16 +245,22 @@ fun RecomendadoScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     }
 }
 
+/** Orientación compacta para tablas: «18° S», «0° plano». */
+private fun corto(o: SolarCalc.Orientacion) =
+    if (o.inclinacion < 0.5) "0° plano" else "${o.inclinacion.f(0)}° ${SolarCalc.cardinal(o.azimut)}"
+
 @Composable
 private fun Fila(
-    a: String, b: String, c: String, d: String, e: String,
-    encabezado: Boolean = false, resaltar: Boolean = false
+    vararg celdas: String,
+    encabezado: Boolean = false, resaltar: Boolean = false,
+    pesos: List<Float> = List(celdas.size) { 1f }
 ) {
     val peso = if (encabezado || resaltar) FontWeight.Bold else FontWeight.Normal
     val fondo = if (resaltar) MaterialTheme.colorScheme.primaryContainer else androidx.compose.ui.graphics.Color.Transparent
     Row(Modifier.fillMaxWidth().background(fondo).padding(vertical = 4.dp, horizontal = 4.dp)) {
-        listOf(a to 1.1f, b to 0.9f, c to 1f, d to 1f, e to 1.2f).forEach { (t, w) ->
-            Text(t, Modifier.weight(w), fontWeight = peso, style = MaterialTheme.typography.bodyMedium)
+        celdas.forEachIndexed { i, t ->
+            Text(t, Modifier.weight(pesos.getOrElse(i) { 1f }), fontWeight = peso,
+                style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

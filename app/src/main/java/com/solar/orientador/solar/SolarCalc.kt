@@ -85,12 +85,25 @@ object SolarCalc {
     /** Una orientación: inclinación (0..90) y azimut verdadero. */
     data class Orientacion(val inclinacion: Double, val azimut: Double)
 
+    /**
+     * Hacia dónde puede mirar el panel.
+     * - [OPTIMA]: sin restricción; se elige el lado (ecuador o polo) que da más energía.
+     * - [SUR] / [NORTE]: el azimut queda fijo (180° / 0°) y solo se busca la inclinación
+     *   (0..90°). Si el sol queda "detrás" del panel, el óptimo puede ser 0° (horizontal).
+     */
+    enum class Direccion(val etiqueta: String, val azimut: Double?) {
+        OPTIMA("Óptima", null),
+        SUR("Mirando al Sur", 180.0),
+        NORTE("Mirando al Norte", 0.0)
+    }
+
     data class Mensual(
         val mes: Int,                  // 0..11
         val orientacion: Orientacion,
-        val kwhDiaOptimo: Double,      // kWh/m²·día con el ángulo óptimo del mes
-        val kwhDiaAnual: Double,       // kWh/m²·día con el ángulo óptimo anual
+        val kwhDiaOptimo: Double,      // kWh/m²·día con el ángulo del mes (en la dirección elegida)
+        val kwhDiaAnual: Double,       // kWh/m²·día con el ángulo anual (en la dirección elegida)
         val kwhDiaHorizontal: Double,
+        val kwhDiaLibre: Double,       // kWh/m²·día con el óptimo del mes sin restricción
         val alturaMediodia: Double
     )
 
@@ -98,6 +111,7 @@ object SolarCalc {
 
     data class Resultado(
         val latitud: Double,
+        val direccion: Direccion,
         val meses: List<Mensual>,
         val anual: Orientacion,
         val kwhAnualFijo: Double,      // kWh/m²·año con ángulo anual fijo
@@ -113,7 +127,15 @@ object SolarCalc {
         else Orientacion(-signada.toDouble(), (azEq + 180.0) % 360.0)
     }
 
-    fun calcular(latitud: Double): Resultado {
+    /** Recomendaciones para una sola dirección. */
+    fun calcular(latitud: Double, direccion: Direccion = Direccion.OPTIMA): Resultado =
+        calcularTodas(latitud).getValue(direccion)
+
+    /**
+     * Recomendaciones para las tres direcciones (óptima, Sur y Norte). La tabla de
+     * irradiación se calcula una sola vez y se comparte entre las tres.
+     */
+    fun calcularTodas(latitud: Double): Map<Direccion, Resultado> {
         require(latitud in -90.0..90.0) { "Latitud fuera de rango" }
         val inclinaciones = -90..90
         // tabla[mes][i] = Wh/m²·día para la inclinación con signo inclinaciones[i]
@@ -124,52 +146,71 @@ object SolarCalc {
                 irradiacionDiaria(latitud, n, o.inclinacion, o.azimut)
             }
         }
-        fun mejor(meses: List<Int>): Int {
-            var mejorI = 0
+        val todosIdx = 0 until inclinaciones.count()
+        fun mejor(meses: List<Int>, candidatos: IntRange): Int {
+            var mejorI = candidatos.first
             var mejorV = -1.0
-            for (i in 0 until inclinaciones.count()) {
+            for (i in candidatos) {
                 val v = meses.sumOf { tabla[it][i] * DIAS_MES[it] }
                 if (v > mejorV + 1e-9) { mejorV = v; mejorI = i }
             }
             return mejorI
         }
         val todos = (0..11).toList()
-        val iAnual = mejor(todos)
-        val iHoriz = 90 // inclinación 0
-        val meses = todos.map { m ->
-            val iMes = mejor(listOf(m))
-            Mensual(
-                mes = m,
-                orientacion = aOrientacion(latitud, inclinaciones.first + iMes),
-                kwhDiaOptimo = tabla[m][iMes] / 1000.0,
-                kwhDiaAnual = tabla[m][iAnual] / 1000.0,
-                kwhDiaHorizontal = tabla[m][iHoriz] / 1000.0,
-                alturaMediodia = alturaMediodia(latitud, DIA_REPRESENTATIVO[m])
+        val iHoriz = -inclinaciones.first // inclinación 0
+        val iLibrePorMes = todos.map { mejor(listOf(it), todosIdx) }
+        val azEq = azimutEcuador(latitud)
+
+        return Direccion.values().associateWith { dir ->
+            // Índices permitidos y conversión índice → orientación para esta dirección
+            val azDir = dir.azimut
+            val candidatos: IntRange = when {
+                azDir == null -> todosIdx
+                azDir == azEq -> iHoriz until inclinaciones.count()   // 0..+90 (hacia el ecuador)
+                else -> 0..iHoriz                                     // -90..0 (hacia el polo)
+            }
+            fun orient(i: Int): Orientacion {
+                val signada = inclinaciones.first + i
+                return if (azDir == null) aOrientacion(latitud, signada)
+                else Orientacion(abs(signada).toDouble(), azDir)
+            }
+
+            val iAnual = mejor(todos, candidatos)
+            val meses = todos.map { m ->
+                val iMes = mejor(listOf(m), candidatos)
+                Mensual(
+                    mes = m,
+                    orientacion = orient(iMes),
+                    kwhDiaOptimo = tabla[m][iMes] / 1000.0,
+                    kwhDiaAnual = tabla[m][iAnual] / 1000.0,
+                    kwhDiaHorizontal = tabla[m][iHoriz] / 1000.0,
+                    kwhDiaLibre = tabla[m][iLibrePorMes[m]] / 1000.0,
+                    alturaMediodia = alturaMediodia(latitud, DIA_REPRESENTATIVO[m])
+                )
+            }
+            val kwhFijo = todos.sumOf { tabla[it][iAnual] * DIAS_MES[it] } / 1000.0
+            val kwhMensual = meses.sumOf { it.kwhDiaOptimo * DIAS_MES[it.mes] }
+
+            fun periodo(nombre: String, ms: List<Int>) = Periodo(nombre, orient(mejor(ms, candidatos)))
+
+            // Equinoccios ~21 mar y ~23 sep: semestre abril-septiembre vs octubre-marzo
+            val verano = if (latitud >= 0) "Primavera-verano" else "Otoño-invierno"
+            val invierno = if (latitud >= 0) "Otoño-invierno" else "Primavera-verano"
+            val estacional = listOf(
+                periodo("$verano (abr-sep)", (3..8).toList()),
+                periodo("$invierno (oct-mar)", listOf(9, 10, 11, 0, 1, 2))
+            )
+            val trimestral = listOf(
+                periodo("Feb-Abr", listOf(1, 2, 3)),
+                periodo("May-Jul", listOf(4, 5, 6)),
+                periodo("Ago-Oct", listOf(7, 8, 9)),
+                periodo("Nov-Ene", listOf(10, 11, 0))
+            )
+            Resultado(
+                latitud, dir, meses, orient(iAnual),
+                kwhFijo, kwhMensual, estacional, trimestral
             )
         }
-        val kwhFijo = todos.sumOf { tabla[it][iAnual] * DIAS_MES[it] } / 1000.0
-        val kwhMensual = meses.sumOf { it.kwhDiaOptimo * DIAS_MES[it.mes] }
-
-        fun periodo(nombre: String, ms: List<Int>) =
-            Periodo(nombre, aOrientacion(latitud, inclinaciones.first + mejor(ms)))
-
-        // Equinoccios ~21 mar y ~23 sep: semestre abril-septiembre vs octubre-marzo
-        val verano = if (latitud >= 0) "Primavera-verano" else "Otoño-invierno"
-        val invierno = if (latitud >= 0) "Otoño-invierno" else "Primavera-verano"
-        val estacional = listOf(
-            periodo("$verano (abr-sep)", (3..8).toList()),
-            periodo("$invierno (oct-mar)", listOf(9, 10, 11, 0, 1, 2))
-        )
-        val trimestral = listOf(
-            periodo("Feb-Abr", listOf(1, 2, 3)),
-            periodo("May-Jul", listOf(4, 5, 6)),
-            periodo("Ago-Oct", listOf(7, 8, 9)),
-            periodo("Nov-Ene", listOf(10, 11, 0))
-        )
-        return Resultado(
-            latitud, meses, aOrientacion(latitud, inclinaciones.first + iAnual),
-            kwhFijo, kwhMensual, estacional, trimestral
-        )
     }
 
     /** Nombre cardinal (16 rumbos) para un azimut. */

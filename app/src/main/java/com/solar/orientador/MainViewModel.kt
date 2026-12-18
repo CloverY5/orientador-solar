@@ -44,17 +44,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
     val objetivo = MutableStateFlow(Objetivo.MES_ACTUAL)
 
+    /** Hacia dónde se quiere apuntar el panel (óptima, Sur o Norte). */
+    val direccion = MutableStateFlow(
+        runCatching { SolarCalc.Direccion.valueOf(prefs.getString("direccion", null) ?: "") }
+            .getOrDefault(SolarCalc.Direccion.OPTIMA)
+    )
+
     val ubicacion: StateFlow<Ubicacion?> =
         combine(usarGps, gps.ubicacion, ubicacionManual) { usar, g, m -> if (usar) g ?: m else m ?: g }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** Recomendaciones para la latitud activa (redondeada a 0.1° para no recalcular sin necesidad). */
-    val resultado: StateFlow<SolarCalc.Resultado?> = ubicacion
+    /**
+     * Recomendaciones de las tres direcciones para la latitud activa
+     * (redondeada a 0.1° para no recalcular sin necesidad).
+     */
+    val resultados: StateFlow<Map<SolarCalc.Direccion, SolarCalc.Resultado>?> = ubicacion
         .map { it?.let { u -> (u.latitud * 10).roundToInt() / 10.0 } }
         .distinctUntilChanged()
-        .mapLatest { lat -> lat?.let { SolarCalc.calcular(it) } }
+        .mapLatest { lat -> lat?.let { SolarCalc.calcularTodas(it) } }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Recomendaciones para la dirección elegida. */
+    val resultado: StateFlow<SolarCalc.Resultado?> =
+        combine(resultados, direccion) { todas, d -> todas?.get(d) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun elegirDireccion(d: SolarCalc.Direccion) {
+        direccion.value = d
+        prefs.edit().putString("direccion", d.name).apply()
+    }
 
     fun fijarManual(lat: Double, lon: Double) {
         ubicacionManual.value = Ubicacion(lat, lon, origen = "Manual")
